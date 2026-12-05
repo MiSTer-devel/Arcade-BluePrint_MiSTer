@@ -42,10 +42,10 @@ module BluePrint_SND
 
 	output chip_pool_pkg::z80_i_t  z80_1_i,
 	input  chip_pool_pkg::z80_o_t  z80_1_o,
-	output chip_pool_pkg::ay_i_t   ay_0_i,
-	input  chip_pool_pkg::ayio_o_t ay_0_o,
-	output chip_pool_pkg::ay_i_t   ay_1_i,
-	input  chip_pool_pkg::ayio_o_t ay_1_o,
+	output chip_pool_pkg::ay8910_i_t ay_0_i,
+	input  chip_pool_pkg::ay8910_o_t ay_0_o,
+	output chip_pool_pkg::ay8910_i_t ay_1_i,
+	input  chip_pool_pkg::ay8910_o_t ay_1_o,
 
 	output        [11:0] rom_snd_a,
 	input          [7:0] rom1_D, rom2_D,
@@ -62,12 +62,6 @@ jtframe_frac_cen #(2) sound_cen
 	.m(10'd32),
 	.cen({cen_0m625, cen_1m25})
 );
-
-reg [8:0] div = 9'd0;
-always_ff @(posedge clk_40m) begin
-	div <= div + 9'd1;
-end
-wire cen_dcrm = !div;
 
 wire [15:0] sound_A;
 wire [7:0] sound_Dout;
@@ -153,83 +147,42 @@ always_ff @(posedge clk_40m) begin
 end
 
 wire [7:0] ay1_D;
-wire [7:0] ay1A_raw, ay1B_raw, ay1C_raw;
+assign ay_0_i.rst    = ~reset;
 assign ay_0_i.ce     = cen_1m25 & ~pause;
+assign ay_0_i.sel    = 1'b1;
+assign ay_0_i.bc2    = 1'b1;
 assign ay_0_i.bdir   = ay1_bdir;
 assign ay_0_i.bc1    = ay1_bc1;
 assign ay_0_i.din    = sound_Dout;
 assign ay_0_i.ioa_in = 8'd0;
 assign ay_0_i.iob_in = sound_cmd;
+assign ay_0_i.ym = 1'b0;
 assign ay1_D      = ay_0_o.dout;
-assign ay1A_raw   = ay_0_o.a;
-assign ay1B_raw   = ay_0_o.b;
-assign ay1C_raw   = ay_0_o.c;
 assign dipsw_readback = ay_0_o.ioa_out;
 
 wire [7:0] ay2_D;
-wire [7:0] ay2A_raw, ay2B_raw, ay2C_raw;
+assign ay_1_i.rst    = ~reset;
 assign ay_1_i.ce     = cen_0m625 & ~pause;
+assign ay_1_i.sel    = 1'b1;
+assign ay_1_i.bc2    = 1'b1;
 assign ay_1_i.bdir   = ay2_bdir;
 assign ay_1_i.bc1    = ay2_bc1;
 assign ay_1_i.din    = sound_Dout;
 assign ay_1_i.ioa_in = dip_sw[7:0];
 assign ay_1_i.iob_in = dip_sw[15:8];
+assign ay_1_i.ym = 1'b0;
 assign ay2_D      = ay_1_o.dout;
-assign ay2A_raw   = ay_1_o.a;
-assign ay2B_raw   = ay_1_o.b;
-assign ay2C_raw   = ay_1_o.c;
 
-wire signed [15:0] ay1A_dcrm, ay1B_dcrm, ay1C_dcrm, ay2A_dcrm, ay2B_dcrm, ay2C_dcrm;
-jt49_dcrm2 #(16) dcrm_ay1A
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay1A_raw, 5'd0}),
-	.dout(ay1A_dcrm)
-);
-jt49_dcrm2 #(16) dcrm_ay1B
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay1B_raw, 5'd0}),
-	.dout(ay1B_dcrm)
-);
-jt49_dcrm2 #(16) dcrm_ay1C
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay1C_raw, 5'd0}),
-	.dout(ay1C_dcrm)
-);
-jt49_dcrm2 #(16) dcrm_ay2A
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay2A_raw, 5'd0}),
-	.dout(ay2A_dcrm)
-);
-jt49_dcrm2 #(16) dcrm_ay2B
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay2B_raw, 5'd0}),
-	.dout(ay2B_dcrm)
-);
-jt49_dcrm2 #(16) dcrm_ay2C
-(
-	.clk(clk_40m),
-	.cen(cen_dcrm),
-	.rst(~reset),
-	.din({3'd0, ay2C_raw, 5'd0}),
-	.dout(ay2C_dcrm)
-);
-
-assign sound = 16'hFFFF - (ay1A_dcrm + ay1B_dcrm + ay1C_dcrm + ay2A_dcrm + ay2B_dcrm + ay2C_dcrm);
+// Both AYs feed one mono output (each at 0.25). The default output curve idles at -12288 per AY (mix, 32768 = full scale):
+// a slow DC blocker removes it, starting at the idle level so reset makes no step.
+wire signed [18:0] ay_sum = 19'($signed(ay_0_o.mix)) + 19'($signed(ay_1_o.mix));
+reg  signed [33:0] ay_dc  = -34'sd805306368;
+wire signed [18:0] ay_x   = ay_sum - ay_dc[33:15];
+always_ff @(posedge clk_40m) begin
+	if (!reset) ay_dc <= -34'sd805306368;
+	else if (cen_1m25) ay_dc <= ay_dc + 34'(ay_x);
+end
+assign sound = 16'(ay_x >>> 2);
 
 assign z80_1_i.ce    = cen_1m25 & ~pause;
 assign z80_1_i.int_n = n_irq;

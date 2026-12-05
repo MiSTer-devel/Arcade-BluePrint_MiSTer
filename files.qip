@@ -17,9 +17,9 @@ set_global_assignment -name VERILOG_FILE rtl/pll/jtframe_frac_cen.v
 
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/t80sv/t80sv_all.sv
 
-set_global_assignment -name QIP_FILE rtl/sound/jt49/hdl/jt49.qip
-set_global_assignment -name VERILOG_FILE rtl/sound/jt49/hdl/filter/jt49_dcrm2.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv_fleet.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/blueprint/BluePrint_SND.sv
 
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/rom_loader.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/dispatcher/rom_loader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/dpram_dc.sv

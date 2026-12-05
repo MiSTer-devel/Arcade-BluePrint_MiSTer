@@ -110,8 +110,8 @@ eprom_4k snd_rom2 (.CLK(clk_40m), .ADDR(rom_snd_a),  .CLK_DL(clk_40m), .ADDR_DL(
 
 chip_pool_pkg::z80_i_t  z80_0_i, z80_1_i;
 chip_pool_pkg::z80_o_t  z80_0_o, z80_1_o;
-chip_pool_pkg::ay_i_t   ay_0_i, ay_1_i;
-chip_pool_pkg::ayio_o_t ay_0_o, ay_1_o;
+chip_pool_pkg::ay8910_i_t ay_0_i, ay_1_i;
+chip_pool_pkg::ay8910_o_t ay_0_o, ay_1_o;
 
 t80sv_T80s z80_0
 (
@@ -127,19 +127,10 @@ t80sv_T80s z80_1
 	.WR_n(z80_1_o.wr_n), .RFSH_n(z80_1_o.rfsh_n), .A(z80_1_o.a), .DI(z80_1_i.di), .DO(z80_1_o.dout)
 );
 
-jt49_bus #(.COMP(3'b100)) ay_0
-(
-	.rst_n(reset), .clk(clk_40m), .clk_en(ay_0_i.ce), .bdir(ay_0_i.bdir), .bc1(ay_0_i.bc1), .din(ay_0_i.din), .sel(1'b1),
-	.dout(ay_0_o.dout), .sound(ay_0_o.sound), .A(ay_0_o.a), .B(ay_0_o.b), .C(ay_0_o.c), .sample(),
-	.IOA_in(ay_0_i.ioa_in), .IOA_out(ay_0_o.ioa_out), .IOB_in(ay_0_i.iob_in), .IOB_out(ay_0_o.iob_out)
-);
-
-jt49_bus #(.COMP(3'b100)) ay_1
-(
-	.rst_n(reset), .clk(clk_40m), .clk_en(ay_1_i.ce), .bdir(ay_1_i.bdir), .bc1(ay_1_i.bc1), .din(ay_1_i.din), .sel(1'b1),
-	.dout(ay_1_o.dout), .sound(ay_1_o.sound), .A(ay_1_o.a), .B(ay_1_o.b), .C(ay_1_o.c), .sample(),
-	.IOA_in(ay_1_i.ioa_in), .IOA_out(ay_1_o.ioa_out), .IOB_in(ay_1_i.iob_in), .IOB_out(ay_1_o.iob_out)
-);
+// ay_0: AY-3-8910 1.25 MHz (port A out = DIP read-back latch, port B read = sound command); ay_1: AY-3-8910 0.625 MHz (ports A / B read = DIP banks)
+// default tables = legacy output, 1K loads
+ay8910sv_fleet #(.PORTB_PINS(1'b1)) ay_0 (.clk(clk_40m), .i(ay_0_i), .o(ay_0_o));
+ay8910sv_fleet #(.PORTA_PINS(1'b1), .PORTB_PINS(1'b1)) ay_1 (.clk(clk_40m), .i(ay_1_i), .o(ay_1_o));
 
 /////////////////////////////  Board RAM pool  /////////////////////////////
 

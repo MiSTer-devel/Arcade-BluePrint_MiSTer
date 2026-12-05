@@ -25,8 +25,8 @@ module board_template
     output chip_pool_pkg::z80_i_t   z80_0_i,
     input  chip_pool_pkg::z80_o_t   z80_0_o,
     // shared AY-3-8910s (pool slots ay_0 / ay_1)
-    output chip_pool_pkg::ay_i_t    ay_0_i,
-    input  chip_pool_pkg::ayio_o_t  ay_0_o,
+    output chip_pool_pkg::ay8910_i_t ay_0_i,
+    input  chip_pool_pkg::ay8910_o_t ay_0_o,
 
     // shared ROM blocks (read ports)
     output logic [11:0] rom_cpu_a,
