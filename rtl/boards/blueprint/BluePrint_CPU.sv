@@ -57,6 +57,8 @@ module BluePrint_CPU
 
 	output ram_pool_pkg::pram_i_t [4:0] pr_i,
 	input  ram_pool_pkg::pram_o_t [4:0] pr_o,
+	output ram_pool_pkg::pram_i_t [1:0] lb_i,           // sprite line buffers 0 / 1 (pool blocks 6 / 7)
+	input  ram_pool_pkg::pram_o_t [1:0] lb_o,
 
 	input         pause,
 
@@ -381,8 +383,6 @@ wire [4:0] r_tile = pen_rbg[0] ? (tile_intensity ? 5'd24 : 5'd31) : 5'd0;
 wire [4:0] g_tile = pen_rbg[2] ? (tile_intensity ? 5'd24 : 5'd31) : 5'd0;
 wire [4:0] b_tile = pen_rbg[1] ? (tile_intensity ? 5'd24 : 5'd31) : 5'd0;
 
-reg [2:0] linebuf0 [0:255];
-reg [2:0] linebuf1 [0:255];
 reg       linebuf_sel = 1'b0;
 
 always_ff @(posedge clk_40m) begin
@@ -498,26 +498,10 @@ always_ff @(posedge clk_40m) begin
 			end
 
 			SPR_PIXELS: begin
-				begin
-					reg [2:0] bit_pos;
-					reg [2:0] pixel_val;
-					reg [7:0] x_pos;
-					reg [7:0] x_base;
-					bit_pos   = (spr_byte2[6] ^ master_flip) ? spr_pix_cnt : (3'd7 - spr_pix_cnt);
-					pixel_val = {spr_rom_g_lat[bit_pos], spr_rom_b_lat[bit_pos], spr_rom_r_lat[bit_pos]};
-					x_base    = master_flip ? (8'd248 - spr_byte3 - FLIP_SPR_ADJ) : spr_byte3;
-					x_pos     = x_base + {5'd0, spr_pix_cnt} + 8'd0;
-					if (pixel_val != 3'd0) begin
-						if (~linebuf_sel)
-							linebuf1[x_pos] <= pixel_val;
-						else
-							linebuf0[x_pos] <= pixel_val;
-					end
-					if (spr_pix_cnt == 3'd7)
-						spr_state <= SPR_NEXT;
-					else
-						spr_pix_cnt <= spr_pix_cnt + 3'd1;
-				end
+				if (spr_pix_cnt == 3'd7)
+					spr_state <= SPR_NEXT;
+				else
+					spr_pix_cnt <= spr_pix_cnt + 3'd1;
 			end
 
 			SPR_NEXT: begin
@@ -535,16 +519,30 @@ always_ff @(posedge clk_40m) begin
 	end
 end
 
-wire [2:0] sprite_pixel       = linebuf_sel ? linebuf1[h_cnt[7:0] - 8'd3] : linebuf0[h_cnt[7:0] - 8'd3];
+// Sprite line buffers: the back buffer (~linebuf_sel: 1, else 0) is drawn in SPR_PIXELS (transparent pixels skipped);
+// the front buffer is read at h_cnt - 3 on port A and cleared behind the read on port B.
+wire [2:0] spr_bit_pos   = (spr_byte2[6] ^ master_flip) ? spr_pix_cnt : (3'd7 - spr_pix_cnt);
+wire [2:0] spr_pixel_val = {spr_rom_g_lat[spr_bit_pos], spr_rom_b_lat[spr_bit_pos], spr_rom_r_lat[spr_bit_pos]};
+wire [7:0] spr_x_base    = master_flip ? (8'd248 - spr_byte3 - FLIP_SPR_ADJ) : spr_byte3;
+wire [7:0] spr_x_pos     = spr_x_base + {5'd0, spr_pix_cnt};
+wire       spr_draw_we   = reset && (spr_state == SPR_PIXELS) && (spr_pixel_val != 3'd0);
+wire [7:0] lb_rd_addr    = h_cnt[7:0] - 8'd3;
+wire       lb_clear_we   = cen_5m && visible_line;
 
-always_ff @(posedge clk_40m) begin
-    if (cen_5m && visible_line) begin
-        if (linebuf_sel)
-            linebuf1[h_cnt[7:0] - 8'd3] <= 3'd0;
-        else
-            linebuf0[h_cnt[7:0] - 8'd3] <= 3'd0;
-    end
-end
+genvar lb;
+generate
+	for (lb = 0; lb < 2; lb = lb + 1) begin : g_linebuf
+		wire back = (lb == 1) ? ~linebuf_sel : linebuf_sel;
+		assign lb_i[lb].a_addr = 16'(lb_rd_addr);
+		assign lb_i[lb].a_d    = 8'd0;
+		assign lb_i[lb].a_we   = 1'b0;
+		assign lb_i[lb].b_addr = back ? 16'(spr_x_pos) : 16'(lb_rd_addr);
+		assign lb_i[lb].b_d    = back ? {5'd0, spr_pixel_val} : 8'd0;
+		assign lb_i[lb].b_we   = back ? spr_draw_we : lb_clear_we;
+	end
+endgenerate
+
+wire [2:0] sprite_pixel       = linebuf_sel ? lb_o[1].a_q[2:0] : lb_o[0].a_q[2:0];
 
 wire       sprite_transparent = (sprite_pixel == 3'b000);
 
