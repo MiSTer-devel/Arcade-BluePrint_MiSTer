@@ -21,5 +21,4 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/ay8910sv/ay8910sv_fleet.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/blueprint/BluePrint_SND.sv
 
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/dispatcher/rom_loader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ram_rom/dpram_dc.sv
