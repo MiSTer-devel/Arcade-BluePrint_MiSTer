@@ -134,8 +134,8 @@ ay8910sv_fleet #(.PORTA_PINS(1'b1), .PORTB_PINS(1'b1)) ay_1 (.clk(clk_40m), .i(a
 
 /////////////////////////////  Board RAM pool  /////////////////////////////
 
-ram_pool_pkg::pram_i_t [5:0] pool_i;
-ram_pool_pkg::pram_o_t [5:0] pool_o;
+ram_pool_pkg::pram_i_t [7:0] pool_i;
+ram_pool_pkg::pram_o_t [7:0] pool_o;
 
 dpram_dc #(.widthad_a(11)) ram_0
 (
@@ -173,6 +173,19 @@ dpram_dc #(.widthad_a(10)) ram_5
 	.clock_b(clk_40m), .wren_b(pool_i[5].b_we), .address_b(pool_i[5].b_addr[9:0]), .data_b(pool_i[5].b_d), .q_b(pool_o[5].b_q)
 );
 
+// 6 / 7: sprite line buffers 0 / 1 (256 x 3 bits used)
+dpram_dc #(.widthad_a(8)) ram_6
+(
+	.clock_a(clk_40m), .wren_a(pool_i[6].a_we), .address_a(pool_i[6].a_addr[7:0]), .data_a(pool_i[6].a_d), .q_a(pool_o[6].a_q),
+	.clock_b(clk_40m), .wren_b(pool_i[6].b_we), .address_b(pool_i[6].b_addr[7:0]), .data_b(pool_i[6].b_d), .q_b(pool_o[6].b_q)
+);
+
+dpram_dc #(.widthad_a(8)) ram_7
+(
+	.clock_a(clk_40m), .wren_a(pool_i[7].a_we), .address_a(pool_i[7].a_addr[7:0]), .data_a(pool_i[7].a_d), .q_a(pool_o[7].a_q),
+	.clock_b(clk_40m), .wren_b(pool_i[7].b_we), .address_b(pool_i[7].b_addr[7:0]), .data_b(pool_i[7].b_d), .q_b(pool_o[7].b_q)
+);
+
 /////////////////////////////  Board  /////////////////////////////
 
 BluePrint_CPU main_pcb
@@ -207,6 +220,7 @@ BluePrint_CPU main_pcb
 	.rom_tile_a(rom_tile_a), .tile0_D(tile0_D), .tile1_D(tile1_D),
 	.rom_spr_a(rom_spr_a), .spr_r_D(spr_r_D), .spr_b_D(spr_b_D), .spr_g_D(spr_g_D),
 	.pr_i(pool_i[4:0]), .pr_o(pool_o[4:0]),
+	.lb_i(pool_i[7:6]), .lb_o(pool_o[7:6]),
 
 	.pause(pause),
 
