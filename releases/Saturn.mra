@@ -47,10 +47,8 @@
         <part crc="6e4e6e5d" name="r11"/>
         <part crc="46fc049e" name="r12"/>
         <part crc="8b3e8c32" name="r13"/>
-    </rom>
-    <!-- Index 1: ROM -->
-    <rom index="1" md5="none" zip="blueprnt.zip|saturnzi.zip">
         <part crc="dd43e02f" name="r7"/>
+        <part repeat="0x1000">FF</part>
         <part crc="7f9d0877" name="r8"/>
     </rom>
 	<!-- Index 2: Reserved -->

@@ -47,10 +47,8 @@
         <part crc="3a0765c6" name="jaleco-10.5p"/>
         <part crc="cccfbeb4" name="jaleco-11.6p"/>
         <part crc="615b3299" name="jaleco-12.7p"/>
-    </rom>
-    <!-- Index 1: ROM -->
-    <rom index="1" md5="none" zip="blueprnt.zip|grasspin.zip">
         <part crc="f58bf3b0" name="jaleco-6.4j"/>
+        <part repeat="0x1000">FF</part>
         <part crc="2d587653" name="jaleco-7.4l"/>
     </rom>
 	<!-- Index 2: Reserved -->

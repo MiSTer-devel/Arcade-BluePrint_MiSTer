@@ -50,10 +50,8 @@
         <part crc="83da108f" name="redj.17d"/>
         <part crc="b440f32f" name="bluej.18d"/>
         <part crc="23026765" name="greenj.20d"/>
-    </rom>
-    <!-- Index 1: ROM -->
-    <rom index="1" md5="none" zip="blueprnt.zip|blueprntj.zip">
         <part crc="fd38777a" name="snd-1.3u"/>
+        <part repeat="0x1000">FF</part>
         <part crc="33d5bf5b" name="snd-2.3v"/>
     </rom>
 	<!-- Index 2: Reserved -->
