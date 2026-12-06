@@ -66,11 +66,12 @@ wire main1_cs_i, main2_cs_i, main3_cs_i, main4_cs_i, main5_cs_i, main6_cs_i;
 wire tile0_cs_i, tile1_cs_i;
 wire spr_r_cs_i, spr_b_cs_i, spr_g_cs_i;
 
+// index 0: main 0x0000, tiles 0x6000, sprites 0x8000, sound ROM 1 0xB000, sound ROM 2 0xD000
 wire ioctl_wr_cpu = ioctl_wr && (ioctl_index == 8'd0);
-wire ioctl_wr_snd = ioctl_wr && (ioctl_index == 8'd1);
+wire ioctl_wr_snd = ioctl_wr_cpu;
 
-wire snd_rom1_cs_i = (ioctl_addr < 25'h1000);
-wire snd_rom2_cs_i = (ioctl_addr >= 25'h1000) && (ioctl_addr < 25'h2000);
+wire snd_rom1_cs_i = (ioctl_addr[24:12] == 13'h000B);
+wire snd_rom2_cs_i = (ioctl_addr[24:12] == 13'h000D);
 
 selector DLSEL
 (
