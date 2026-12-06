@@ -1,13 +1,9 @@
 //============================================================================
-// 
-//  Port to MiSTer.
+//
+//  Blue Print: arcade hardware for MiSTer
 //  Copyright (C) 2026 Rodimus
 //
-//  Blue Print for MiSTer
-//  Based on Time Pilot port, original design Copyright (C) 2017 Dar
-//  Initial port to MiSTer Copyright (C) 2017 Sorgelig
-//  Updated port to MiSTer Copyright (C) 2021, 2022 Ace,
-//  Ash Evans (aka ElectronAsh/OzOnE), Artemio Urbina and Kitrinx (aka Rysha)
+//  Top level from the RodimusCoresMaster template (Konami82 / Pac-Man lineage, MikeJ / Sorgelig)
 //
 //  Permission is hereby granted, free of charge, to any person obtaining a
 //  copy of this software and associated documentation files (the "Software"),
@@ -73,8 +69,7 @@ localparam CONF_STR = {
 	"P1,Video Options;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OC,Orientation,Vert,Horz;",
-	"P1OB,HDMI Flip,Off,On;",
-	"P1OM,CRT Flip,Off,On;",
+	"P1OM,Flip Screen,Off,On;",
 	"P1OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
 	"-;",
 	"H1OR,Autosave Hiscores,Off,On;",
@@ -99,8 +94,8 @@ localparam CONF_STR = {
 	"H2P4O[55],Zoom to Screen,Off,On;",
 	"H2-;",
 	"R0,Reset;",
-	"J1,Fire,Fire2,Start P1,Start P2,Coin,Pause;",
-	"jn,A,B,Start,R,Select,L;",
+	"J1,Button 1,Button 2,Button 3,Button 4,Coin,Start 1P,Start 2P,Pause,Button 5,Button 6,Rack Test;",
+	"jn,A,B,X,Y,Select,Start,R,L;",
 	"V,v",`BUILD_DATE
 };
 
@@ -119,8 +114,38 @@ wire [24:0] ioctl_addr = ioctl_addr27[24:0];
 wire  [7:0] ioctl_dout;
 wire  [7:0] ioctl_din;
 
-wire [15:0] joystick_0, joystick_1;
-wire [15:0] joy = joystick_0 | joystick_1;
+wire [15:0] joystick_0, joystick_1, joystick_2, joystick_3;
+wire [15:0] joystick_r_analog_0, joystick_r_analog_1, joystick_r_analog_2, joystick_r_analog_3;
+
+wire CLK_40M;
+wire locked;
+
+reg [7:0] game_var    = 8'd0;
+reg [7:0] game_flags  = 8'h90;
+reg [7:0] core_byte   = 8'd0;
+reg [7:0] game_flags2 = 8'd0;
+localparam int    NP     = 6;                  // input port slots: tools/gen_mra.py PORTS (P1, P2, DILSW1, DILSW2)
+localparam [24:0] DIP_AT = 25'd4 + NP[24:0];   // game-ID block: idle bytes at 4, then DIP selects, input map, core bytes
+localparam [24:0] MAP_AT = DIP_AT + NP[24:0];
+localparam [24:0] CFG_AT = MAP_AT + {NP[21:0], 3'b000};
+reg [6:0] in_map[NP*8];
+reg [7:0] port_idle[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'hFF,8'hFF};
+reg [7:0] port_dip[8]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
+wire [5:0] map_idx  = ioctl_addr[5:0] - MAP_AT[5:0];
+wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
+wire [2:0] dip_idx  = ioctl_addr[2:0] - DIP_AT[2:0];
+
+always @(posedge CLK_40M) begin
+    if (ioctl_wr && ioctl_index == 8'd1) begin
+        if (ioctl_addr == 25'd0) game_var    <= ioctl_dout;
+        if (ioctl_addr == 25'd1) game_flags  <= ioctl_dout;
+        if (ioctl_addr == 25'd2) core_byte   <= ioctl_dout;
+        if (ioctl_addr == 25'd3) game_flags2 <= ioctl_dout;
+        if (ioctl_addr >= 25'd4  && ioctl_addr < DIP_AT) port_idle[idle_idx] <= ioctl_dout;
+        if (ioctl_addr >= DIP_AT && ioctl_addr < MAP_AT) port_dip[dip_idx]   <= ioctl_dout;
+        if (ioctl_addr >= MAP_AT && ioctl_addr < CFG_AT) in_map[map_idx] <= ioctl_dout[6:0];
+    end
+end
 
 wire [21:0] gamma_bus;
 wire        direct_video;
@@ -151,86 +176,122 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
+	.joystick_2(joystick_2),
+	.joystick_3(joystick_3),
+	.joystick_r_analog_0(joystick_r_analog_0),
+	.joystick_r_analog_1(joystick_r_analog_1),
+	.joystick_r_analog_2(joystick_r_analog_2),
+	.joystick_r_analog_3(joystick_r_analog_3),
 	.ps2_key(ps2_key)
 );
-
-wire CLK_40M;
-wire locked;
 
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
-	.outclk_0(CLK_40M),
-	.reconfig_to_pll(reconfig_to_pll),
-	.reconfig_from_pll(reconfig_from_pll),
+	.outclk_0(CLK_40M),                        // fixed 40 MHz: board master clock, video, artwork, DDR3
 	.locked(locked)
 );
-
-wire [63:0] reconfig_to_pll;
-wire [63:0] reconfig_from_pll;
-wire        cfg_waitrequest;
-wire        cfg_write;
-wire  [5:0] cfg_address;
-wire [31:0] cfg_data;
-
-pll_cfg pll_cfg
-(
-	.mgmt_clk(CLK_50M),
-	.mgmt_reset(0),
-	.mgmt_waitrequest(cfg_waitrequest),
-	.mgmt_read(0),
-	.mgmt_readdata(),
-	.mgmt_write(cfg_write),
-	.mgmt_address(cfg_address),
-	.mgmt_writedata(cfg_data),
-	.reconfig_to_pll(reconfig_to_pll),
-	.reconfig_from_pll(reconfig_from_pll)
-);
-
-assign cfg_write = 0;
-assign cfg_address = 0;
-assign cfg_data = 0;
 
 wire reset = RESET | status[0] | buttons[1] | ioctl_download;
 
 wire        pause_cpu;
+wire hblank, vblank;
+
 wire [12:0] kb;
 /* verilator lint_off PINCONNECTEMPTY */
 ctl_keyboard keyboard(.clk(CLK_40M), .ps2_key(ps2_key), .pause(pause_cpu), .kb(kb), .kbx());
 /* verilator lint_on PINCONNECTEMPTY */
-wire btn_up       = kb[0];
-wire btn_down     = kb[1];
-wire btn_left     = kb[2];
-wire btn_right    = kb[3];
-wire btn_fire     = kb[4];
-wire btn_fire2    = kb[5];
-wire btn_1p_start = kb[6];
-wire btn_2p_start = kb[7];
-wire btn_coin1    = kb[8];
-wire btn_coin2    = kb[9];
-wire btn_service  = kb[10];
-wire btn_pause    = kb[12];
 
-wire m_up1      = btn_up      | joystick_0[3];
-wire m_down1    = btn_down    | joystick_0[2];
-wire m_left1    = btn_left    | joystick_0[1];
-wire m_right1   = btn_right   | joystick_0[0];
-wire m_fire1    = btn_fire    | joystick_0[4];
-wire m_fire1b   = btn_fire2   | joystick_0[5];
+wire [3:0] dir1_raw = {joystick_0[3] | kb[0], joystick_0[2] | kb[1], joystick_0[1] | kb[2], joystick_0[0] | kb[3]};
+wire [3:0] dir2_raw = joystick_1[3:0];
+wire [3:0] dir1, dir2, dir3, dir4;
 
-wire m_up2      = btn_up      | joystick_1[3];
-wire m_down2    = btn_down    | joystick_1[2];
-wire m_left2    = btn_left    | joystick_1[1];
-wire m_right2   = btn_right   | joystick_1[0];
-wire m_fire2    = btn_fire    | joystick_1[4];
-wire m_fire2b   = btn_fire2   | joystick_0[5];
+ctl_joy4way joy4way_1(.clk(CLK_40M), .en(game_flags[0]), .in(dir1_raw), .out(dir1));
+ctl_joy4way joy4way_2(.clk(CLK_40M), .en(game_flags[0]), .in(dir2_raw), .out(dir2));
+ctl_joy4way joy4way_3(.clk(CLK_40M), .en(game_flags[0]), .in(joystick_2[3:0]), .out(dir3));
+ctl_joy4way joy4way_4(.clk(CLK_40M), .en(game_flags[0]), .in(joystick_3[3:0]), .out(dir4));
 
-wire m_start1   = btn_1p_start | joystick_0[6];
-wire m_start2   = btn_2p_start | joystick_0[7];
-wire m_coin1    = btn_coin1    | joystick_0[8];
-wire m_coin2    = btn_coin2;
-wire m_pause    = btn_pause    | joystick_0[9];
+wire m_pause = joystick_0[11] | kb[12];
+
+wire coin1, coin2, coin3, coin4;
+ctl_coin_impulse #(.PAUSE_MODE(1)) coin_imp1(.clk(CLK_40M), .pause(pause_cpu), .vblank(vblank), .en(game_flags[2]),
+                           .coin_raw(joystick_0[8] | kb[8]), .coin(coin1));
+ctl_coin_impulse #(.PAUSE_MODE(1)) coin_imp2(.clk(CLK_40M), .pause(pause_cpu), .vblank(vblank), .en(game_flags[2]),
+                           .coin_raw(joystick_1[8] | kb[9]), .coin(coin2));
+ctl_coin_impulse #(.PAUSE_MODE(1)) coin_imp3(.clk(CLK_40M), .pause(pause_cpu), .vblank(vblank), .en(game_flags[2]),
+                           .coin_raw(joystick_2[8]), .coin(coin3));
+ctl_coin_impulse #(.PAUSE_MODE(1)) coin_imp4(.clk(CLK_40M), .pause(pause_cpu), .vblank(vblank), .en(game_flags[2]),
+                           .coin_raw(joystick_3[8]), .coin(coin4));
+
+wire rack_btn = joystick_0[14] | joystick_1[14];
+wire rack_tog;
+ctl_toggle rack_toggle(.clk(CLK_40M), .clear(ioctl_download), .btn(rack_btn), .pause(pause_cpu), .q(rack_tog));
+
+wire [3:0] rstick0, rstick1, rstick2, rstick3;
+ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_0(.stick(joystick_r_analog_0), .dir(rstick0));
+ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_1(.stick(joystick_r_analog_1), .dir(rstick1));
+ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_2(.stick(joystick_r_analog_2), .dir(rstick2));
+ctl_stick_dirs #(.MODE(0), .THRESH(7'd48)) rstick_3(.stick(joystick_r_analog_3), .dir(rstick3));
+
+wire [35:0] ctl36;
+ctl_ids ids(.joy0(joystick_0), .joy1(joystick_1), .kb(kb), .dir1(dir1), .dir2(dir2),
+            .coin1(coin1), .coin2(coin2), .coin3(coin3), .ctl(ctl36));
+wire [22:0] ctl34;
+ctl_ids34 ids34(.joy2(joystick_2), .joy3(joystick_3), .dir3(dir3), .dir4(dir4), .coin4(coin4), .ctl(ctl34));
+wire [7:0] ctlrs34;
+ctl_rstick34 rstick34(.joy2(joystick_2), .joy3(joystick_3), .rdir3(rstick2), .rdir4(rstick3), .ctl(ctlrs34));
+wire [127:0] ctl =
+{
+	33'd0,
+	ctlrs34,
+	ctl34,
+	14'd0,
+	joystick_1[5]  | rstick1[1],
+	joystick_1[4]  | rstick1[0],
+	joystick_0[5]  | rstick0[1],
+	joystick_0[4]  | rstick0[0],
+	joystick_1[13] | rstick1[3],
+	joystick_1[12] | rstick1[2],
+	joystick_1[7]  | rstick1[1],
+	joystick_1[6]  | rstick1[0],
+	joystick_0[13] | rstick0[3],
+	joystick_0[12] | rstick0[2],
+	joystick_0[7]  | rstick0[1],
+	joystick_0[6]  | rstick0[0],
+	rack_tog,
+	rack_btn,
+	ctl36
+};
+
+reg [7:0] dip_sw[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'h00,8'h00,8'h00};
+always @(posedge CLK_40M) begin
+	if (ioctl_wr && (ioctl_index == 8'd254) && !ioctl_addr[24:3])
+		dip_sw[ioctl_addr[2:0]] <= ioctl_dout;
+end
+
+wire [NP*8-1:0]  port_idle_flat, port_sel_flat, in_ports;
+wire [63:0]      dip_bytes_flat;
+wire [NP*64-1:0] in_map_flat;
+genvar gi;
+generate
+	for (gi = 0; gi < NP; gi = gi + 1) begin : g_port
+		assign port_idle_flat[gi*8 +: 8] = port_idle[gi];
+		assign port_sel_flat[gi*8 +: 8]  = port_dip[gi];
+	end
+	for (gi = 0; gi < 8; gi = gi + 1) begin : g_dip
+		assign dip_bytes_flat[gi*8 +: 8] = dip_sw[gi];
+	end
+	for (gi = 0; gi < NP*8; gi = gi + 1) begin : g_map
+		assign in_map_flat[gi*8 +: 8] = {1'b0, in_map[gi]};
+	end
+endgenerate
+ctl_port_map #(.NP(NP), .IDW(7), .BASE_MODE(1)) port_map
+(
+	.clk(CLK_40M), .idle(port_idle_flat), .in_map(in_map_flat), .dips(32'd0), .port_sel(port_sel_flat),
+	.dip_bytes(dip_bytes_flat), .dip_bit({NP*24{1'b0}}), .ctl(ctl), .ovr_mask({NP*8{1'b0}}), .ovr_val({NP*8{1'b0}}),
+	.ports(in_ports)
+);
 
 wire [23:0] rgb_out;
 pause #(8,8,8,49) pause
@@ -242,31 +303,17 @@ pause #(8,8,8,49) pause
 	.options(~status[26:25])
 );
 
-reg [7:0] dip_sw[8];
-always @(posedge CLK_40M) begin
-	if(ioctl_wr && (ioctl_index==254) && !ioctl_addr[24:3])
-		dip_sw[ioctl_addr[2:0]] <= ioctl_dout;
-end
-
-wire hblank, vblank;
 wire hs, vs;
 wire [4:0] r_out, g_out, b_out;
 
-wire [7:0] bd_r = (r_out[0] ? 8'h19 : 8'h00) + 
-               (r_out[1] ? 8'h24 : 8'h00) + 
-               (r_out[2] ? 8'h35 : 8'h00) +
-               (r_out[3] ? 8'h40 : 8'h00) + 
-               (r_out[4] ? 8'h4D : 8'h00);
-wire [7:0] bd_g = (g_out[0] ? 8'h19 : 8'h00) + 
-               (g_out[1] ? 8'h24 : 8'h00) + 
-               (g_out[2] ? 8'h35 : 8'h00) +
-               (g_out[3] ? 8'h40 : 8'h00) + 
-               (g_out[4] ? 8'h4D : 8'h00);
-wire [7:0] bd_b = (b_out[0] ? 8'h19 : 8'h00) + 
-               (b_out[1] ? 8'h24 : 8'h00) + 
-               (b_out[2] ? 8'h35 : 8'h00) +
-               (b_out[3] ? 8'h40 : 8'h00) + 
-               (b_out[4] ? 8'h4D : 8'h00);
+// 5-bit gun -> 8 bits: weighted sum per bit (0x19 + 0x24 + 0x35 + 0x40 + 0x4D = 0xFF)
+function automatic [7:0] gun8(input [4:0] c);
+	gun8 = (c[0] ? 8'h19 : 8'h00) + (c[1] ? 8'h24 : 8'h00) + (c[2] ? 8'h35 : 8'h00) +
+	       (c[3] ? 8'h40 : 8'h00) + (c[4] ? 8'h4D : 8'h00);
+endfunction
+wire [7:0] bd_r = gun8(r_out);
+wire [7:0] bd_g = gun8(g_out);
+wire [7:0] bd_b = gun8(b_out);
 wire ce_pix;
 wire bd_hs, bd_vs, bd_hblank, bd_vblank;
 
@@ -281,7 +328,7 @@ artwork #(.IDX(8'd5)) artwork
 (
 	.clk(CLK_40M),
 	.sel({1'b0, status[50:48]}), .layer_off({status[56], status[53:51]}), .side_off(status[54]), .zoom(status[55]),
-	.crt_flip(status[22]), .hdmi_flip(status[11]), .turn(status[12]), .avail(art_avail),
+	.crt_flip(status[22]), .hdmi_flip(1'b0), .turn(status[12]), .avail(art_avail),
 	.hdmi_w(HDMI_WIDTH), .hdmi_h(HDMI_HEIGHT),
 	.ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr27), .ioctl_dout(ioctl_dout), .ioctl_wait(art_wait),
@@ -298,7 +345,7 @@ assign art_fb = art_run & ~direct_video;
 
 wire rotate_ccw = 1;
 wire no_rotate = status[12] | direct_video;
-wire flip = ~no_rotate ^ status[11];
+wire flip = ~no_rotate;                    // orientation only: Flip Screen is the board's own mirror (crt_flip)
 wire video_rotated;
 wire        sr_fb_en, sr_clk, sr_rd, sr_we;
 wire  [4:0] sr_fb_format;
@@ -346,8 +393,6 @@ arcade_video #(256, 24) arcade_video
 	.fx(status[17:15])
 );
 
-wire [7:0] p1_controls = {m_down1, m_up1, m_right1, m_left1, m_fire1, m_fire1b, m_start1, m_coin1};
-wire [7:0] p2_controls = {m_down2, m_up2, m_right2, m_left2, m_fire2, m_fire2b, m_start2, m_coin2};
 
 blueprint_dispatcher BP_inst
 (
@@ -355,12 +400,13 @@ blueprint_dispatcher BP_inst
 
 	.clk_40m(CLK_40M),
 
-	.p1_controls(p1_controls),
-	.p2_controls(p2_controls),
+	.p1_controls(in_ports[7:0]),                // ports = gen_mra.py PORTS: P1, P2, DILSW1, DILSW2
+	.p2_controls(in_ports[15:8]),
 
-	.dip_sw({dip_sw[1], dip_sw[0]}),
+	.dip_sw({in_ports[31:24], in_ports[23:16]}),
+	.grasspin(game_var == 8'd1),               // gen_mra SUPPORTED: blueprnt 0, grasspin 1
 
-	.crt_flip(status[22]),
+	.crt_flip(status[22]),                     // Flip Screen: XOR the game's flip in the board scanout
 	.h_center(status[6:3]),
 	.v_center(status[10:7]),
 
@@ -389,14 +435,14 @@ blueprint_dispatcher BP_inst
 	.hs_write(hs_write_enable)
 );
 
-wire [15:0]hs_address;
-wire [7:0] hs_data_in;
-wire [7:0] hs_data_out;
-wire hs_write_enable;
-wire hs_access_read;
-wire hs_access_write;
-wire hs_pause;
-wire hs_configured;
+wire [15:0] hs_address;
+wire  [7:0] hs_data_in;
+wire  [7:0] hs_data_out;
+wire        hs_write_enable;
+wire        hs_access_read;
+wire        hs_access_write;
+wire        hs_pause;
+wire        hs_configured;
 
 hiscore #(
 	.HS_ADDRESSWIDTH(16),

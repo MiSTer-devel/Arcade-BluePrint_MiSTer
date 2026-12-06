@@ -37,6 +37,7 @@ module BluePrint_CPU
 	input   [7:0] p2_controls,    // {3'b111, btn1, left, down, right, up}
 
 	input   [7:0] dipsw_readback,
+	input         grasspin,                 // game-ID variant 1: Grasspin's DIP read-back has d7 forced high
 
 	output  [7:0] sound_cmd,
 	output        sound_cmd_wr,
@@ -260,7 +261,7 @@ wire [7:0] z80_Din = cs_rom                                ? rom_D :
                      (cs_sprite & n_wr)                     ? sprite_cpu_D :
                      (cs_io_c & ~n_rd & (z80_A[1:0] == 2'b00)) ? p1_controls :
                      (cs_io_c & ~n_rd & (z80_A[1:0] == 2'b01)) ? p2_controls :
-                     (cs_io_c & ~n_rd & (z80_A[1:0] == 2'b11)) ? dipsw_readback :
+                     (cs_io_c & ~n_rd & (z80_A[1:0] == 2'b11)) ? (dipsw_readback | {grasspin, 7'd0}) :   // Grasspin: d7 = 1 (its protection check)
                      8'hFF;
 
 assign z80_0_i.ce    = cen_3m5 & ~pause;
@@ -271,7 +272,8 @@ assign z80_0_i.di    = z80_Din;
 reg [7:0] tile_shift0, tile_shift1;
 reg [6:0] tile_color_latch;
 reg       tile_priority_latch;
-reg       prev_bank_bit;
+reg       nbr_bank_bit;                 // bank attribute (colour RAM d6) of the neighbouring column, same row
+reg [9:0] cram_cur_addr;
 reg [4:0] latched_col;
 reg [7:0] pipe_tile0, pipe_tile1;
 reg [6:0] pipe_color;
@@ -300,7 +302,8 @@ always_ff @(posedge clk_40m) begin
 		tile_shift1         <= 8'd0;
 		tile_color_latch    <= 7'd0;
 		tile_priority_latch <= 1'b0;
-		prev_bank_bit       <= 1'b0;
+		nbr_bank_bit        <= 1'b0;
+		cram_cur_addr       <= 10'd0;
 		latched_col         <= 5'd0;
 		pipe_tile0          <= 8'd0;
 		pipe_tile1          <= 8'd0;
@@ -311,8 +314,6 @@ always_ff @(posedge clk_40m) begin
 		if (!visible_line) begin
 			tile_shift0 <= 8'd0;
 			tile_shift1 <= 8'd0;
-			if (v_cnt == 9'd15 && h_cnt == 9'd0)
-				prev_bank_bit <= 1'b0;
 		end else begin
 			case (fine_x)
 
@@ -325,19 +326,27 @@ always_ff @(posedge clk_40m) begin
 					scroll_render_addr  <= 8'd30 - {3'd0, eff_col};
 				end
 
+				// Tile bank: code + 0x100 x gfx_bank when the colour RAM d6 of the neighbouring
+				// memory column in the same row is set: column - 1 (tile_index - 32), or column + 1 when the game's
+				// screen flip is on. The game's flip only: Flip Screen (crt_flip) mirrors the output, not the tile fetch.
 				3'd1: begin
 					begin
 						reg [7:0] scrolled_y;
+						reg [4:0] mem_col;
 						scrolled_y       = eff_y + scroll_render_D;
+						mem_col          = 5'd30 - latched_col;
 						pipe_fine_y      <= scrolled_y[2:0];
-						vram_render_addr <= {(5'd30 - latched_col), scrolled_y[7:3]};
-						cram_render_addr <= {(5'd30 - latched_col), scrolled_y[7:3]};
+						vram_render_addr <= {mem_col, scrolled_y[7:3]};
+						cram_render_addr <= {flip ? (mem_col + 5'd1) : (mem_col - 5'd1), scrolled_y[7:3]};
+						cram_cur_addr    <= {mem_col, scrolled_y[7:3]};
 					end
 					tile_shift0 <= {tile_shift0[6:0], 1'b0};
 					tile_shift1 <= {tile_shift1[6:0], 1'b0};
 				end
 
 				3'd2: begin
+					nbr_bank_bit     <= cram_render_D[6];
+					cram_render_addr <= cram_cur_addr;
 					tile_shift0 <= {tile_shift0[6:0], 1'b0};
 					tile_shift1 <= {tile_shift1[6:0], 1'b0};
 				end
@@ -345,8 +354,7 @@ always_ff @(posedge clk_40m) begin
 				3'd3: begin
 					pipe_color       <= cram_render_D[6:0];
 					pipe_priority    <= cram_render_D[7];
-					tile_render_addr <= {prev_bank_bit & gfx_bank, vram_render_D, pipe_fine_y};
-					prev_bank_bit    <= cram_render_D[6];
+					tile_render_addr <= {nbr_bank_bit & gfx_bank, vram_render_D, pipe_fine_y};
 					tile_shift0      <= {tile_shift0[6:0], 1'b0};
 					tile_shift1      <= {tile_shift1[6:0], 1'b0};
 				end

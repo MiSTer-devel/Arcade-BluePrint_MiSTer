@@ -1,7 +1,10 @@
 //============================================================================
 //
-//  Blue Print dispatcher: shared CPU / AY / ROM / RAM pools + the board (rtl/boards/blueprint/)
-//  Copyright (C) 2021 Ace
+//  Blue Print: board dispatcher for MiSTer
+//  Copyright (C) 2026 Rodimus
+//
+//  Owns the shared pieces (ROM blocks, chip pool, board RAM pool) and wires them to the main board
+//  (rtl/boards/blueprint/BluePrint_CPU.sv) and the sound board (BluePrint_SND.sv).
 //
 //  Permission is hereby granted, free of charge, to any person obtaining a
 //  copy of this software and associated documentation files (the "Software"),
@@ -25,13 +28,13 @@
 
 module blueprint_dispatcher
 (
-	input                reset,
+	input                reset,                 // active low
 	input                clk_40m,
 
 	input          [7:0] p1_controls,
 	input          [7:0] p2_controls,
-
-	input         [15:0] dip_sw,
+	input         [15:0] dip_sw,                // {DILSW2, DILSW1}: read by the sound board's AY ports
+	input                grasspin,              // game-ID variant 1 (tools/gen_mra.py SUPPORTED)
 
 	output               video_hsync, video_vsync, video_csync,
 	output               video_hblank, video_vblank,
@@ -40,8 +43,7 @@ module blueprint_dispatcher
 
 	output signed [15:0] sound,
 
-	input                crt_flip,
-
+	input                crt_flip,              // OSD Flip Screen (XOR the game's flip in the board)
 	input          [3:0] h_center, v_center,
 
 	input         [24:0] ioctl_addr,
@@ -57,55 +59,36 @@ module blueprint_dispatcher
 	input                hs_write
 );
 
+// main board <-> sound board: command latch, DIP read-back
 wire [7:0] sound_cmd;
 wire       sound_cmd_wr;
-wire [7:0] dipsw_readback_from_snd;
-wire [7:0] dipsw_readback = dipsw_readback_from_snd;
-
-wire main1_cs_i, main2_cs_i, main3_cs_i, main4_cs_i, main5_cs_i, main6_cs_i;
-wire tile0_cs_i, tile1_cs_i;
-wire spr_r_cs_i, spr_b_cs_i, spr_g_cs_i;
-
-// index 0: main 0x0000, tiles 0x6000, sprites 0x8000, sound ROM 1 0xB000, sound ROM 2 0xD000
-wire ioctl_wr_cpu = ioctl_wr && (ioctl_index == 8'd0);
-wire ioctl_wr_snd = ioctl_wr_cpu;
-
-wire snd_rom1_cs_i = (ioctl_addr[24:12] == 13'h000B);
-wire snd_rom2_cs_i = (ioctl_addr[24:12] == 13'h000D);
-
-selector DLSEL
-(
-	.ioctl_addr(ioctl_addr),
-	.main1_cs(main1_cs_i),
-	.main2_cs(main2_cs_i),
-	.main3_cs(main3_cs_i),
-	.main4_cs(main4_cs_i),
-	.main5_cs(main5_cs_i),
-	.main6_cs(main6_cs_i),
-	.tile0_cs(tile0_cs_i),
-	.tile1_cs(tile1_cs_i),
-	.spr_r_cs(spr_r_cs_i),
-	.spr_b_cs(spr_b_cs_i),
-	.spr_g_cs(spr_g_cs_i)
-);
+wire [7:0] dipsw_readback;
 
 /////////////////////////////  Shared ROM blocks  /////////////////////////////
 
+// index 0, one 4 KB block per ROM, block = ioctl_addr[15:12] (tools/gen_mra.py REGIONS):
+// 0-5 main 1-6, 6 / 7 tiles, 8 / 9 / A sprites R / B / G, B sound 1, D sound 2 (C unused)
+wire        rom_dl = ioctl_wr && (ioctl_index == 8'd0) && (ioctl_addr[24:16] == 9'd0);
 wire [11:0] rom_cpu_a, rom_tile_a, rom_spr_a, rom_snd_a;
-wire  [7:0] rom1_D, rom2_D, rom3_D, rom4_D, rom5_D, rom6_D, tile0_D, tile1_D, spr_r_D, spr_b_D, spr_g_D, snd1_D, snd2_D;
-eprom_4k main_rom1(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main1_cs_i), .WR(ioctl_wr_cpu), .DATA(rom1_D));
-eprom_4k main_rom2(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main2_cs_i), .WR(ioctl_wr_cpu), .DATA(rom2_D));
-eprom_4k main_rom3(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main3_cs_i), .WR(ioctl_wr_cpu), .DATA(rom3_D));
-eprom_4k main_rom4(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main4_cs_i), .WR(ioctl_wr_cpu), .DATA(rom4_D));
-eprom_4k main_rom5(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main5_cs_i), .WR(ioctl_wr_cpu), .DATA(rom5_D));
-eprom_4k main_rom6(.CLK(clk_40m), .ADDR(rom_cpu_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(main6_cs_i), .WR(ioctl_wr_cpu), .DATA(rom6_D));
-eprom_4k tile_rom0(.CLK(clk_40m), .ADDR(rom_tile_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(tile0_cs_i), .WR(ioctl_wr_cpu), .DATA(tile0_D));
-eprom_4k tile_rom1(.CLK(clk_40m), .ADDR(rom_tile_a), .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(tile1_cs_i), .WR(ioctl_wr_cpu), .DATA(tile1_D));
-eprom_4k spr_rom_r(.CLK(clk_40m), .ADDR(rom_spr_a),  .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(spr_r_cs_i), .WR(ioctl_wr_cpu), .DATA(spr_r_D));
-eprom_4k spr_rom_b(.CLK(clk_40m), .ADDR(rom_spr_a),  .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(spr_b_cs_i), .WR(ioctl_wr_cpu), .DATA(spr_b_D));
-eprom_4k spr_rom_g(.CLK(clk_40m), .ADDR(rom_spr_a),  .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(spr_g_cs_i), .WR(ioctl_wr_cpu), .DATA(spr_g_D));
-eprom_4k snd_rom1 (.CLK(clk_40m), .ADDR(rom_snd_a),  .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(snd_rom1_cs_i), .WR(ioctl_wr_snd), .DATA(snd1_D));
-eprom_4k snd_rom2 (.CLK(clk_40m), .ADDR(rom_snd_a),  .CLK_DL(clk_40m), .ADDR_DL(ioctl_addr), .DATA_IN(ioctl_data), .CS_DL(snd_rom2_cs_i), .WR(ioctl_wr_snd), .DATA(snd2_D));
+wire  [7:0] rom_d[14];
+
+genvar rb;
+generate
+	for (rb = 0; rb < 14; rb = rb + 1) begin : g_rom
+		if (rb != 12) begin : g_blk
+			wire [11:0] rd_a = (rb < 6) ? rom_cpu_a : (rb < 8) ? rom_tile_a : (rb < 11) ? rom_spr_a : rom_snd_a;
+			dpram_dc #(.widthad_a(12)) rom
+			(
+				.clock_a(clk_40m), .address_a(rd_a), .q_a(rom_d[rb]),
+				.clock_b(clk_40m), .address_b(ioctl_addr[11:0]), .data_b(ioctl_data),
+				.wren_b(rom_dl && (ioctl_addr[15:12] == 4'(rb)))
+			);
+		end
+		else begin : g_none
+			assign rom_d[rb] = 8'hFF;
+		end
+	end
+endgenerate
 
 /////////////////////////////  Chip pool  /////////////////////////////
 
@@ -135,57 +118,26 @@ ay8910sv_fleet #(.PORTA_PINS(1'b1), .PORTB_PINS(1'b1)) ay_1 (.clk(clk_40m), .i(a
 
 /////////////////////////////  Board RAM pool  /////////////////////////////
 
+// 0 work RAM 2K, 1 video RAM 1K, 2 colour RAM 1K, 3 scroll RAM 256, 4 sprite RAM 256, 5 sound RAM 1K,
+// 6 / 7 sprite line buffers 256 (BluePrint_CPU pr_i / lb_i, BluePrint_SND pr_i)
+function automatic int ram_aw(input int n);
+	return (n == 0) ? 11 : (n == 1 || n == 2 || n == 5) ? 10 : 8;
+endfunction
+
 ram_pool_pkg::pram_i_t [7:0] pool_i;
 ram_pool_pkg::pram_o_t [7:0] pool_o;
 
-dpram_dc #(.widthad_a(11)) ram_0
-(
-	.clock_a(clk_40m), .wren_a(pool_i[0].a_we), .address_a(pool_i[0].a_addr[10:0]), .data_a(pool_i[0].a_d), .q_a(pool_o[0].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[0].b_we), .address_b(pool_i[0].b_addr[10:0]), .data_b(pool_i[0].b_d), .q_b(pool_o[0].b_q)
-);
-
-dpram_dc #(.widthad_a(10)) ram_1
-(
-	.clock_a(clk_40m), .wren_a(pool_i[1].a_we), .address_a(pool_i[1].a_addr[9:0]), .data_a(pool_i[1].a_d), .q_a(pool_o[1].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[1].b_we), .address_b(pool_i[1].b_addr[9:0]), .data_b(pool_i[1].b_d), .q_b(pool_o[1].b_q)
-);
-
-dpram_dc #(.widthad_a(10)) ram_2
-(
-	.clock_a(clk_40m), .wren_a(pool_i[2].a_we), .address_a(pool_i[2].a_addr[9:0]), .data_a(pool_i[2].a_d), .q_a(pool_o[2].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[2].b_we), .address_b(pool_i[2].b_addr[9:0]), .data_b(pool_i[2].b_d), .q_b(pool_o[2].b_q)
-);
-
-dpram_dc #(.widthad_a(8)) ram_3
-(
-	.clock_a(clk_40m), .wren_a(pool_i[3].a_we), .address_a(pool_i[3].a_addr[7:0]), .data_a(pool_i[3].a_d), .q_a(pool_o[3].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[3].b_we), .address_b(pool_i[3].b_addr[7:0]), .data_b(pool_i[3].b_d), .q_b(pool_o[3].b_q)
-);
-
-dpram_dc #(.widthad_a(8)) ram_4
-(
-	.clock_a(clk_40m), .wren_a(pool_i[4].a_we), .address_a(pool_i[4].a_addr[7:0]), .data_a(pool_i[4].a_d), .q_a(pool_o[4].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[4].b_we), .address_b(pool_i[4].b_addr[7:0]), .data_b(pool_i[4].b_d), .q_b(pool_o[4].b_q)
-);
-
-dpram_dc #(.widthad_a(10)) ram_5
-(
-	.clock_a(clk_40m), .wren_a(pool_i[5].a_we), .address_a(pool_i[5].a_addr[9:0]), .data_a(pool_i[5].a_d), .q_a(pool_o[5].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[5].b_we), .address_b(pool_i[5].b_addr[9:0]), .data_b(pool_i[5].b_d), .q_b(pool_o[5].b_q)
-);
-
-// 6 / 7: sprite line buffers 0 / 1 (256 x 3 bits used)
-dpram_dc #(.widthad_a(8)) ram_6
-(
-	.clock_a(clk_40m), .wren_a(pool_i[6].a_we), .address_a(pool_i[6].a_addr[7:0]), .data_a(pool_i[6].a_d), .q_a(pool_o[6].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[6].b_we), .address_b(pool_i[6].b_addr[7:0]), .data_b(pool_i[6].b_d), .q_b(pool_o[6].b_q)
-);
-
-dpram_dc #(.widthad_a(8)) ram_7
-(
-	.clock_a(clk_40m), .wren_a(pool_i[7].a_we), .address_a(pool_i[7].a_addr[7:0]), .data_a(pool_i[7].a_d), .q_a(pool_o[7].a_q),
-	.clock_b(clk_40m), .wren_b(pool_i[7].b_we), .address_b(pool_i[7].b_addr[7:0]), .data_b(pool_i[7].b_d), .q_b(pool_o[7].b_q)
-);
+genvar rp;
+generate
+	for (rp = 0; rp < 8; rp = rp + 1) begin : g_ram
+		localparam int AW = ram_aw(rp);
+		dpram_dc #(.widthad_a(AW)) ram
+		(
+			.clock_a(clk_40m), .wren_a(pool_i[rp].a_we), .address_a(pool_i[rp].a_addr[AW-1:0]), .data_a(pool_i[rp].a_d), .q_a(pool_o[rp].a_q),
+			.clock_b(clk_40m), .wren_b(pool_i[rp].b_we), .address_b(pool_i[rp].b_addr[AW-1:0]), .data_b(pool_i[rp].b_d), .q_b(pool_o[rp].b_q)
+		);
+	end
+endgenerate
 
 /////////////////////////////  Board  /////////////////////////////
 
@@ -207,6 +159,7 @@ BluePrint_CPU main_pcb
 	.p1_controls(p1_controls),
 	.p2_controls(p2_controls),
 	.dipsw_readback(dipsw_readback),
+	.grasspin(grasspin),
 
 	.sound_cmd(sound_cmd),
 	.sound_cmd_wr(sound_cmd_wr),
@@ -217,9 +170,9 @@ BluePrint_CPU main_pcb
 
 	.z80_0_i(z80_0_i), .z80_0_o(z80_0_o),
 	.rom_cpu_a(rom_cpu_a),
-	.rom1_D(rom1_D), .rom2_D(rom2_D), .rom3_D(rom3_D), .rom4_D(rom4_D), .rom5_D(rom5_D), .rom6_D(rom6_D),
-	.rom_tile_a(rom_tile_a), .tile0_D(tile0_D), .tile1_D(tile1_D),
-	.rom_spr_a(rom_spr_a), .spr_r_D(spr_r_D), .spr_b_D(spr_b_D), .spr_g_D(spr_g_D),
+	.rom1_D(rom_d[0]), .rom2_D(rom_d[1]), .rom3_D(rom_d[2]), .rom4_D(rom_d[3]), .rom5_D(rom_d[4]), .rom6_D(rom_d[5]),
+	.rom_tile_a(rom_tile_a), .tile0_D(rom_d[6]), .tile1_D(rom_d[7]),
+	.rom_spr_a(rom_spr_a), .spr_r_D(rom_d[8]), .spr_b_D(rom_d[9]), .spr_g_D(rom_d[10]),
 	.pr_i(pool_i[4:0]), .pr_o(pool_o[4:0]),
 	.lb_i(pool_i[7:6]), .lb_o(pool_o[7:6]),
 
@@ -239,12 +192,12 @@ BluePrint_SND sound_pcb
 	.sound_cmd(sound_cmd),
 	.sound_cmd_wr(sound_cmd_wr),
 	.dip_sw(dip_sw),
-	.dipsw_readback(dipsw_readback_from_snd),
+	.dipsw_readback(dipsw_readback),
 	.sound(sound),
 	.vblank(video_vblank),
 	.z80_1_i(z80_1_i), .z80_1_o(z80_1_o),
 	.ay_0_i(ay_0_i), .ay_0_o(ay_0_o), .ay_1_i(ay_1_i), .ay_1_o(ay_1_o),
-	.rom_snd_a(rom_snd_a), .rom1_D(snd1_D), .rom2_D(snd2_D),
+	.rom_snd_a(rom_snd_a), .rom1_D(rom_d[11]), .rom2_D(rom_d[13]),
 	.pr_i(pool_i[5]), .pr_o(pool_o[5])
 );
 
