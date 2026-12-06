@@ -1,19 +1,15 @@
 //============================================================================
-// 
-//  Port to MiSTer.
+//
+//  Blue Print: arcade hardware for MiSTer
 //  Copyright (C) 2026 Rodimus
 //
-//  Blue Print for MiSTer
-//  Based on Time Pilot port, original design Copyright (C) 2017 Dar
-//  Initial port to MiSTer Copyright (C) 2017 Sorgelig
-//  Updated port to MiSTer Copyright (C) 2021, 2022 Ace,
-//  Ash Evans (aka ElectronAsh/OzOnE), Artemio Urbina and Kitrinx (aka Rysha)
+//  Top level from the RodimusCoresMaster template (Konami82 / Pac-Man lineage, MikeJ / Sorgelig)
 //
 //  Permission is hereby granted, free of charge, to any person obtaining a
 //  copy of this software and associated documentation files (the "Software"),
 //  to deal in the Software without restriction, including without limitation
 //  the rights to use, copy, modify, merge, publish, distribute, sublicense,
-//  and/or sell copies of the Software, and to permit persons to whom the 
+//  and/or sell copies of the Software, and to permit persons to whom the
 //  Software is furnished to do so, subject to the following conditions:
 //
 //  The above copyright notice and this permission notice shall be included in
@@ -34,30 +30,88 @@ module emu
     `include "sys/emu_ports.vh"
 );
 
+wire         CLK_40M;
+wire         locked;
+wire [127:0] status;
+wire   [1:0] buttons;
+wire         forced_scandoubler;
+wire  [10:0] ps2_key;
+
+wire         ioctl_download;
+wire         ioctl_upload;
+wire         ioctl_upload_req;
+wire   [7:0] ioctl_index;
+wire         ioctl_wr;
+wire  [26:0] ioctl_addr27;
+wire  [24:0] ioctl_addr = ioctl_addr27[24:0];
+wire   [7:0] ioctl_dout;
+wire   [7:0] ioctl_din;
+
+wire  [15:0] joystick_0, joystick_1, joystick_2, joystick_3;
+wire  [15:0] joystick_r_analog_0, joystick_r_analog_1, joystick_r_analog_2, joystick_r_analog_3;
+
+wire  [21:0] gamma_bus;
+wire         direct_video;
+wire         video_rotated;
+
+wire         pause_cpu;
+wire         hblank, vblank;
+
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 
-assign VGA_F1 = 0;
-assign VGA_SCALER = 0;
-assign VGA_DISABLE = 0;
+assign VGA_F1         = 0;
+assign VGA_SCALER     = 0;
+assign VGA_DISABLE    = 0;
 assign FB_FORCE_BLANK = 0;
-assign HDMI_FREEZE = 0;
-assign HDMI_BLACKOUT = 0;
+assign HDMI_FREEZE    = 0;
+assign HDMI_BLACKOUT  = 0;
 assign HDMI_BOB_DEINT = 0;
 
 wire signed [15:0] audio;
-assign AUDIO_L = audio;
-assign AUDIO_R = audio;
-assign AUDIO_S = 1;
+assign AUDIO_L   = audio;
+assign AUDIO_R   = audio;
+assign AUDIO_S   = 1;
 assign AUDIO_MIX = 0;
 
 assign LED_DISK  = 0;
 assign LED_POWER = 0;
 assign LED_USER  = ioctl_download;
-assign BUTTONS = 0;
+assign BUTTONS   = 0;
+
+/////////////////////////////  Game-ID block (MRA index 1)  /////////////////////////////
+
+reg [7:0] game_var    = 8'd0;
+reg [7:0] game_flags  = 8'h90;
+reg [7:0] core_byte   = 8'd0;
+reg [7:0] game_flags2 = 8'd0;
+localparam int    NP     = 6;                  // input port slots: tools/gen_mra.py PORTS (P1, P2, DILSW1, DILSW2)
+localparam [24:0] DIP_AT = 25'd4 + NP[24:0];   // game-ID block: idle bytes at 4, then DIP selects, input map, core bytes
+localparam [24:0] MAP_AT = DIP_AT + NP[24:0];
+localparam [24:0] CFG_AT = MAP_AT + {NP[21:0], 3'b000};
+reg [6:0] in_map[NP*8];
+reg [7:0] port_idle[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'hFF,8'hFF};
+reg [7:0] port_dip[8]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
+wire [5:0] map_idx  = ioctl_addr[5:0] - MAP_AT[5:0];
+wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
+wire [2:0] dip_idx  = ioctl_addr[2:0] - DIP_AT[2:0];
+
+always @(posedge CLK_40M) begin
+    if (ioctl_wr && ioctl_index == 8'd1) begin
+        if (ioctl_addr == 25'd0) game_var    <= ioctl_dout;
+        if (ioctl_addr == 25'd1) game_flags  <= ioctl_dout;
+        if (ioctl_addr == 25'd2) core_byte   <= ioctl_dout;
+        if (ioctl_addr == 25'd3) game_flags2 <= ioctl_dout;
+        if (ioctl_addr >= 25'd4  && ioctl_addr < DIP_AT) port_idle[idle_idx] <= ioctl_dout;
+        if (ioctl_addr >= DIP_AT && ioctl_addr < MAP_AT) port_dip[dip_idx]   <= ioctl_dout;
+        if (ioctl_addr >= MAP_AT && ioctl_addr < CFG_AT) in_map[map_idx] <= ioctl_dout[6:0];
+    end
+end
+
+/////////////////////////////  OSD / HPS  /////////////////////////////
 
 wire [1:0] ar = status[14:13];
 
@@ -66,6 +120,8 @@ wire        art_wait, art_avail;
 wire [11:0] art_cw, art_ch;
 assign VIDEO_ARX = (!ar) ? (art_fb ? art_cw : status[12] ? 12'd4 : 12'd3) : (ar - 1'd1);
 assign VIDEO_ARY = (!ar) ? (art_fb ? art_ch : status[12] ? 12'd3 : 12'd4) : 12'd0;
+
+wire hs_configured;
 
 `include "build_id.v"
 localparam CONF_STR = {
@@ -104,57 +160,6 @@ localparam CONF_STR = {
 	"V,v",`BUILD_DATE
 };
 
-wire         forced_scandoubler;
-wire   [1:0] buttons;
-wire [127:0] status;
-wire  [10:0] ps2_key;
-
-wire        ioctl_download;
-wire        ioctl_upload;
-wire        ioctl_upload_req;
-wire  [7:0] ioctl_index;
-wire        ioctl_wr;
-wire [26:0] ioctl_addr27;
-wire [24:0] ioctl_addr = ioctl_addr27[24:0];
-wire  [7:0] ioctl_dout;
-wire  [7:0] ioctl_din;
-
-wire [15:0] joystick_0, joystick_1, joystick_2, joystick_3;
-wire [15:0] joystick_r_analog_0, joystick_r_analog_1, joystick_r_analog_2, joystick_r_analog_3;
-
-wire CLK_40M;
-wire locked;
-
-reg [7:0] game_var    = 8'd0;
-reg [7:0] game_flags  = 8'h90;
-reg [7:0] core_byte   = 8'd0;
-reg [7:0] game_flags2 = 8'd0;
-localparam int    NP     = 6;                  // input port slots: tools/gen_mra.py PORTS (P1, P2, DILSW1, DILSW2)
-localparam [24:0] DIP_AT = 25'd4 + NP[24:0];   // game-ID block: idle bytes at 4, then DIP selects, input map, core bytes
-localparam [24:0] MAP_AT = DIP_AT + NP[24:0];
-localparam [24:0] CFG_AT = MAP_AT + {NP[21:0], 3'b000};
-reg [6:0] in_map[NP*8];
-reg [7:0] port_idle[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'hFF,8'hFF};
-reg [7:0] port_dip[8]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
-wire [5:0] map_idx  = ioctl_addr[5:0] - MAP_AT[5:0];
-wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
-wire [2:0] dip_idx  = ioctl_addr[2:0] - DIP_AT[2:0];
-
-always @(posedge CLK_40M) begin
-    if (ioctl_wr && ioctl_index == 8'd1) begin
-        if (ioctl_addr == 25'd0) game_var    <= ioctl_dout;
-        if (ioctl_addr == 25'd1) game_flags  <= ioctl_dout;
-        if (ioctl_addr == 25'd2) core_byte   <= ioctl_dout;
-        if (ioctl_addr == 25'd3) game_flags2 <= ioctl_dout;
-        if (ioctl_addr >= 25'd4  && ioctl_addr < DIP_AT) port_idle[idle_idx] <= ioctl_dout;
-        if (ioctl_addr >= DIP_AT && ioctl_addr < MAP_AT) port_dip[dip_idx]   <= ioctl_dout;
-        if (ioctl_addr >= MAP_AT && ioctl_addr < CFG_AT) in_map[map_idx] <= ioctl_dout[6:0];
-    end
-end
-
-wire [21:0] gamma_bus;
-wire        direct_video;
-
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(CLK_40M),
@@ -190,45 +195,19 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ps2_key(ps2_key)
 );
 
-pll pll
+/////////////////////////////  Clock / reset  /////////////////////////////
+
+pll pll                                   // one fixed 40 MHz clock for every set
 (
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(CLK_40M),
-	.reconfig_to_pll(reconfig_to_pll),
-	.reconfig_from_pll(reconfig_from_pll),
 	.locked(locked)
 );
 
-wire [63:0] reconfig_to_pll;
-wire [63:0] reconfig_from_pll;
-wire        cfg_waitrequest;
-wire        cfg_write;
-wire  [5:0] cfg_address;
-wire [31:0] cfg_data;
-
-pll_cfg pll_cfg
-(
-	.mgmt_clk(CLK_50M),
-	.mgmt_reset(0),
-	.mgmt_waitrequest(cfg_waitrequest),
-	.mgmt_read(0),
-	.mgmt_readdata(),
-	.mgmt_write(cfg_write),
-	.mgmt_address(cfg_address),
-	.mgmt_writedata(cfg_data),
-	.reconfig_to_pll(reconfig_to_pll),
-	.reconfig_from_pll(reconfig_from_pll)
-);
-
-assign cfg_write = 0;
-assign cfg_address = 0;
-assign cfg_data = 0;
-
 wire reset = RESET | status[0] | buttons[1] | ioctl_download;
 
-wire        pause_cpu;
-wire hblank, vblank;
+/////////////////////////////  Controls  /////////////////////////////
 
 wire [12:0] kb;
 /* verilator lint_off PINCONNECTEMPTY */
@@ -325,6 +304,90 @@ ctl_port_map #(.NP(NP), .IDW(7), .BASE_MODE(1)) port_map
 	.ports(in_ports)
 );
 
+/////////////////////////////  Board  /////////////////////////////
+
+wire [15:0] hs_address;
+wire  [7:0] hs_data_in;
+wire  [7:0] hs_data_out;
+wire        hs_write_enable;
+wire        hs_access_read;
+wire        hs_access_write;
+wire        hs_pause;
+
+wire        ce_pix;
+wire        bd_hs, bd_vs, bd_hblank, bd_vblank;
+wire  [4:0] bd_r5, bd_g5, bd_b5;
+
+blueprint_dispatcher board
+(
+	.reset(~reset),
+	.clk_40m(CLK_40M),
+	.pause(pause_cpu),
+
+	.p1_controls(in_ports[7:0]),                // ports = gen_mra.py PORTS: P1, P2, DILSW1, DILSW2
+	.p2_controls(in_ports[15:8]),
+	.dip_sw({in_ports[31:24], in_ports[23:16]}),
+
+	.crt_flip(status[22]),
+	.h_center(status[6:3]),
+	.v_center(status[10:7]),
+
+	.video_hsync(bd_hs),
+	.video_vsync(bd_vs),
+	.video_csync(),
+	.video_hblank(bd_hblank),
+	.video_vblank(bd_vblank),
+	.ce_pix(ce_pix),
+	.video_r(bd_r5),
+	.video_g(bd_g5),
+	.video_b(bd_b5),
+
+	.sound(audio),
+
+	.ioctl_addr(ioctl_addr),
+	.ioctl_data(ioctl_dout),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_index(ioctl_index),
+
+	.hs_address(hs_address),
+	.hs_data_in(hs_data_in),
+	.hs_data_out(hs_data_out),
+	.hs_write(hs_write_enable)
+);
+
+hiscore #(
+	.HS_ADDRESSWIDTH(16),
+	.CFG_ADDRESSWIDTH(3),
+	.CFG_LENGTHWIDTH(2)
+) hi (
+	.*,
+	.clk(CLK_40M),
+	.paused(pause_cpu),
+	.autosave(status[27]),
+	.ram_address(hs_address),
+	.data_from_ram(hs_data_out),
+	.data_to_ram(hs_data_in),
+	.data_from_hps(ioctl_dout),
+	.data_to_hps(ioctl_din),
+	.ram_write(hs_write_enable),
+	.ram_intent_read(hs_access_read),
+	.ram_intent_write(hs_access_write),
+	.pause_cpu(hs_pause),
+	.configured(hs_configured)
+);
+
+/////////////////////////////  Video  /////////////////////////////
+
+// 5-bit gun -> 8 bits: weighted sum of the five levels (0x19 + 0x24 + 0x35 + 0x40 + 0x4D = 0xFF)
+function automatic [7:0] gun8(input [4:0] v);
+	gun8 = (v[0] ? 8'h19 : 8'h00) + (v[1] ? 8'h24 : 8'h00) + (v[2] ? 8'h35 : 8'h00) +
+	       (v[3] ? 8'h40 : 8'h00) + (v[4] ? 8'h4D : 8'h00);
+endfunction
+
+wire [7:0] bd_r = gun8(bd_r5);
+wire [7:0] bd_g = gun8(bd_g5);
+wire [7:0] bd_b = gun8(bd_b5);
+
 wire [23:0] rgb_out;
 pause #(8,8,8,49) pause
 (
@@ -335,27 +398,7 @@ pause #(8,8,8,49) pause
 	.options(~status[26:25])
 );
 
-wire hs, vs;
-wire [4:0] r_out, g_out, b_out;
-
-wire [7:0] bd_r = (r_out[0] ? 8'h19 : 8'h00) + 
-               (r_out[1] ? 8'h24 : 8'h00) + 
-               (r_out[2] ? 8'h35 : 8'h00) +
-               (r_out[3] ? 8'h40 : 8'h00) + 
-               (r_out[4] ? 8'h4D : 8'h00);
-wire [7:0] bd_g = (g_out[0] ? 8'h19 : 8'h00) + 
-               (g_out[1] ? 8'h24 : 8'h00) + 
-               (g_out[2] ? 8'h35 : 8'h00) +
-               (g_out[3] ? 8'h40 : 8'h00) + 
-               (g_out[4] ? 8'h4D : 8'h00);
-wire [7:0] bd_b = (b_out[0] ? 8'h19 : 8'h00) + 
-               (b_out[1] ? 8'h24 : 8'h00) + 
-               (b_out[2] ? 8'h35 : 8'h00) +
-               (b_out[3] ? 8'h40 : 8'h00) + 
-               (b_out[4] ? 8'h4D : 8'h00);
-wire ce_pix;
-wire bd_hs, bd_vs, bd_hblank, bd_vblank;
-
+wire        hs, vs;
 wire  [7:0] r, g, b;
 wire        art_run, art_ddr;
 wire [31:0] art_fb_base;
@@ -383,9 +426,8 @@ artwork #(.IDX(8'd5)) artwork
 assign art_fb = art_run & ~direct_video;
 
 wire rotate_ccw = 1;
-wire no_rotate = status[12] | direct_video;
-wire flip = ~no_rotate ^ status[11];
-wire video_rotated;
+wire no_rotate  = status[12] | direct_video;
+wire flip       = ~no_rotate ^ status[11];
 wire        sr_fb_en, sr_clk, sr_rd, sr_we;
 wire  [4:0] sr_fb_format;
 wire [11:0] sr_fb_w, sr_fb_h;
@@ -404,103 +446,29 @@ screen_rotate screen_rotate
 );
 
 assign FB_EN     = art_fb | sr_fb_en;
-assign FB_FORMAT = art_fb ? 5'b00110  : sr_fb_format;
-assign FB_WIDTH  = art_fb ? art_cw    : sr_fb_w;
-assign FB_HEIGHT = art_fb ? art_ch    : sr_fb_h;
+assign FB_FORMAT = art_fb ? 5'b00110    : sr_fb_format;
+assign FB_WIDTH  = art_fb ? art_cw      : sr_fb_w;
+assign FB_HEIGHT = art_fb ? art_ch      : sr_fb_h;
 assign FB_BASE   = art_fb ? art_fb_base : sr_fb_base;
-assign FB_STRIDE = art_fb ? 14'd8192  : sr_fb_stride;
+assign FB_STRIDE = art_fb ? 14'd8192    : sr_fb_stride;
 assign DDRAM_CLK      = CLK_40M;
 assign DDRAM_BURSTCNT = art_ddr ? art_burstcnt : sr_burstcnt;
-assign DDRAM_ADDR     = art_ddr ? art_addr : sr_addr;
-assign DDRAM_DIN      = art_ddr ? art_din : sr_din;
-assign DDRAM_BE       = art_ddr ? art_be : sr_be;
-assign DDRAM_WE       = art_ddr ? art_we : sr_we;
-assign DDRAM_RD       = art_ddr ? art_rd : sr_rd;
+assign DDRAM_ADDR     = art_ddr ? art_addr     : sr_addr;
+assign DDRAM_DIN      = art_ddr ? art_din      : sr_din;
+assign DDRAM_BE       = art_ddr ? art_be       : sr_be;
+assign DDRAM_WE       = art_ddr ? art_we       : sr_we;
+assign DDRAM_RD       = art_ddr ? art_rd       : sr_rd;
 
 arcade_video #(256, 24) arcade_video
 (
 	.*,
-
 	.clk_video(CLK_40M),
-
 	.RGB_in(rgb_out),
 	.HBlank(hblank),
 	.VBlank(vblank),
 	.HSync(~hs),
 	.VSync(~vs),
-
 	.fx(status[17:15])
-);
-
-
-blueprint_dispatcher BP_inst
-(
-	.reset(~reset),
-
-	.clk_40m(CLK_40M),
-
-	.p1_controls(in_ports[7:0]),                // ports = gen_mra.py PORTS: P1, P2, DILSW1, DILSW2
-	.p2_controls(in_ports[15:8]),
-
-	.dip_sw({in_ports[31:24], in_ports[23:16]}),
-
-	.crt_flip(status[22]),
-	.h_center(status[6:3]),
-	.v_center(status[10:7]),
-
-	.video_hsync(bd_hs),
-	.video_vsync(bd_vs),
-	.video_vblank(bd_vblank),
-	.video_hblank(bd_hblank),
-	.ce_pix(ce_pix),
-
-	.video_r(r_out),
-	.video_g(g_out),
-	.video_b(b_out),
-
-	.sound(audio),
-
-	.ioctl_addr(ioctl_addr),
-	.ioctl_wr(ioctl_wr),
-	.ioctl_data(ioctl_dout),
-	.ioctl_index(ioctl_index),
-
-	.pause(pause_cpu),
-
-	.hs_address(hs_address),
-	.hs_data_out(hs_data_out),
-	.hs_data_in(hs_data_in),
-	.hs_write(hs_write_enable)
-);
-
-wire [15:0]hs_address;
-wire [7:0] hs_data_in;
-wire [7:0] hs_data_out;
-wire hs_write_enable;
-wire hs_access_read;
-wire hs_access_write;
-wire hs_pause;
-wire hs_configured;
-
-hiscore #(
-	.HS_ADDRESSWIDTH(16),
-	.CFG_ADDRESSWIDTH(3),
-	.CFG_LENGTHWIDTH(2)
-) hi (
-	.*,
-	.clk(CLK_40M),
-	.paused(pause_cpu),
-	.autosave(status[27]),
-	.ram_address(hs_address),
-	.data_from_ram(hs_data_out),
-	.data_to_ram(hs_data_in),
-	.data_from_hps(ioctl_dout),
-	.data_to_hps(ioctl_din),
-	.ram_write(hs_write_enable),
-	.ram_intent_read(hs_access_read),
-	.ram_intent_write(hs_access_write),
-	.pause_cpu(hs_pause),
-	.configured(hs_configured)
 );
 
 endmodule
